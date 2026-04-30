@@ -1,0 +1,75 @@
+#include "DataItem.h"
+
+#include <iostream>
+#include <iomanip>
+#include <cmath>
+#include <stdexcept>
+
+// ── Construction ─────────────────────────────────────────────────────────────
+
+DataItem::DataItem(const std::string& key,
+                   const std::string& value,
+                   double             sizeKB,
+                   int                initialFrequency)
+    : key_(key)
+    , value_(value)
+    , sizeKB_(sizeKB)
+    , frequency_(initialFrequency)
+    , lastAccess_(std::time(nullptr))
+{
+    if (sizeKB_ <= 0.0)
+        throw std::invalid_argument("DataItem size must be positive (key=" + key + ")");
+}
+
+// ── Mutators ──────────────────────────────────────────────────────────────────
+
+void DataItem::incrementFrequency() {
+    ++frequency_;
+    touch();
+}
+
+void DataItem::touch() {
+    lastAccess_ = std::time(nullptr);
+}
+
+// ── Utility Score ─────────────────────────────────────────────────────────────
+
+/**
+ * Greedy utility formula (hybrid frequency-recency):
+ *
+ *   freq_score    = frequency / sizeKB          (value per unit space)
+ *   recency_score = exp(-lambda * age_seconds)  (decays over time)
+ *
+ *   utility = alpha * norm(freq_score)  +  (1 - alpha) * recency_score
+ *
+ * Because normalisation across all items is done in CacheManager, here
+ * we return the raw combined score.  Items with higher frequency AND
+ * accessed recently score highest → preserved by the greedy algorithm.
+ *
+ * Lambda (decay constant): 1/3600 means half-life ≈ 2491 s (~41 min).
+ */
+double DataItem::computeUtility(double alpha, std::time_t now) const {
+    constexpr double lambda = 1.0 / 3600.0;   // recency decay constant
+
+    double ageSeconds    = std::max(0.0, static_cast<double>(now - lastAccess_));
+    double freqScore     = static_cast<double>(frequency_) / sizeKB_;
+    double recencyScore  = std::exp(-lambda * ageSeconds);
+
+    return alpha * freqScore + (1.0 - alpha) * recencyScore;
+}
+
+// ── Display ───────────────────────────────────────────────────────────────────
+
+void DataItem::print() const {
+    std::time_t now = std::time(nullptr);
+    double age = std::max(0.0, static_cast<double>(now - lastAccess_));
+
+    std::cout << std::left
+              << "  Key: "        << std::setw(18) << key_
+              << "  Val: "        << std::setw(12) << value_
+              << "  Size: "       << std::setw(7)  << std::fixed << std::setprecision(2) << sizeKB_ << " KB"
+              << "  Freq: "       << std::setw(5)  << frequency_
+              << "  Age: "        << std::setw(7)  << static_cast<int>(age) << " s"
+              << "  Utility: "    << std::setw(8)  << std::fixed << std::setprecision(4)
+              << computeUtility() << "\n";
+}
